@@ -38,7 +38,6 @@
   function buildParams(seed) {
     var rng = mulberry32(seed);
     var R = function (a, b) { return a + (b - a) * rng(); };
-    var RI = function (a, b) { return Math.floor(R(a, b + 1)); };
     var SGN = function () { return rng() < 0.5 ? -1 : 1; };
 
     var P = { seed: seed >>> 0 };
@@ -344,7 +343,7 @@
     this.ctx = canvas.getContext('2d', { alpha: false });
 
     this.opts = Object.assign({
-      seed: 20250607,
+      seed: 20261231,
       loopSeconds: 24,
       autoQuality: true,
       grain: true,
@@ -772,84 +771,6 @@
     return u;
   };
 
-  function seamDist(x, y) {
-    var a = x < 0 ? -x : x, b = y < 0 ? -y : y;
-    var d1 = a < b ? a : b;
-    var d2 = (a - b) * 0.70710678; if (d2 < 0) d2 = -d2;
-    return d1 < d2 ? d1 : d2;
-  }
-
-  Engine.prototype.drawSeamDots = function (t) {
-    var dDot = TUNE.dotR, aDot = TUNE.dotA;
-    if (dDot <= 0 || aDot <= 0) return 0;
-    var ctx = this.ctx, K = this.K;
-
-    var gw = 136, gh = Math.max(40, Math.round(136 * (this.ch / this.cw)));
-    var cache = this.msCache;
-    if (!cache.val || cache.gw !== gw || cache.gh !== gh) {
-      cache.gw = gw; cache.gh = gh;
-      cache.val = new Float32Array(gw * gh);
-      cache.hPt = cache.vPt = null;
-    }
-    var val = cache.val;
-    var ax = this.aspect, ay = 1.05;
-    var x0 = -ax, y0 = -ay, dx = 2 * ax / (gw - 1), dy = 2 * ay / (gh - 1);
-    for (var iy = 0, i = 0; iy < gh; iy++) {
-      var Y = y0 + iy * dy;
-      for (var ix = 0; ix < gw; ix++, i++) val[i] = this.heroValue(x0 + ix * dx, Y, t);
-    }
-
-    var loops = traceIsolines(gw, gh, val, K.sweep, x0, y0, dx, dy, cache);
-    var total = 0;
-    for (var l = 0; l < loops.length; l++) {
-      var pts = loops[l].pts;
-      if (pts.length < 8) continue;
-
-      var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
-      for (var k = 0; k < pts.length; k++) {
-        var pxi = cache.px[pts[k]], pyi = cache.py[pts[k]];
-        if (pxi < minx) minx = pxi; if (pxi > maxx) maxx = pxi;
-        if (pyi < miny) miny = pyi; if (pyi > maxy) maxy = pyi;
-      }
-      var cx = (minx + maxx) * 0.5, cy = (miny + maxy) * 0.5;
-      if (Math.sqrt(cx * cx + cy * cy) > 1.85) continue;
-
-      var len = 0, q;
-      for (q = 1; q < pts.length; q++) {
-        var ox = cache.px[pts[q]] - cache.px[pts[q - 1]];
-        var oy = cache.py[pts[q]] - cache.py[pts[q - 1]];
-        len += Math.sqrt(ox * ox + oy * oy);
-      }
-      var alpha = clamp(0.16 + len * 0.10, 0.14, 0.85);
-      alpha *= 0.68 + 0.32 * Math.sin(K.w0 * (0.37 + 0.29 * (l % 4)) * t + cx * 3.1 + cy * 5.3);
-
-      var np = pts.length;
-      var Xp = cache.px[pts[np - 1]], Yp = cache.py[pts[np - 1]];
-      var Xc = cache.px[pts[0]], Yc = cache.py[pts[0]];
-      var dPrev = seamDist(Xp, Yp), dCur = seamDist(Xc, Yc);
-      for (q = 0; q < np; q++) {
-        var nq = q + 1 < np ? q + 1 : 0;
-        var Xn = cache.px[pts[nq]], Yn = cache.py[pts[nq]];
-        var dNext = seamDist(Xn, Yn);
-        if (dCur < 0.02 && dCur <= dPrev && dCur <= dNext) {
-          var rr2 = Xc * Xc + Yc * Yc;
-          if (rr2 > 0.05 && rr2 < 2.4) {
-            var tw = 0.5 + 0.5 * Math.sin(K.w0 * (0.45 + 0.19 * (q % 5)) * t + q * 0.7 + Xc * 3.1);
-            tw = tw * tw * tw;
-            var rad = dDot * (0.65 + 0.75 * tw);
-            ctx.fillStyle = 'rgba(255,255,255,' + (alpha * aDot * (0.30 + 0.70 * tw)).toFixed(3) + ')';
-            ctx.beginPath(); ctx.arc(Xc, Yc, rad, 0, TAU); ctx.fill();
-            ctx.fillStyle = 'rgba(255,255,255,' + (alpha * aDot * 0.14).toFixed(3) + ')';
-            ctx.beginPath(); ctx.arc(Xc, Yc, rad * 3.4, 0, TAU); ctx.fill();
-          }
-        }
-        dPrev = dCur; dCur = dNext; Xc = Xn; Yc = Yn;
-      }
-      total++;
-    }
-    return total;
-  };
-
   Engine.prototype.drawLattice = function (L, tt, gain, halo) {
     var ctx = this.ctx, pair = L.pair;
     var sc = Math.exp(L.brA * dsin(L.brF1, L.brP1, L.brF2, L.brP2, tt));
@@ -910,8 +831,6 @@
       ctx.save();
       ctx.setTransform(this.unit, 0, 0, -this.unit, W / 2, H / 2);
       ctx.globalCompositeOperation = 'lighter';
-
-      loops = this.drawSeamDots(t);
 
       ctx.restore();
       ctx.globalCompositeOperation = 'source-over';
@@ -984,13 +903,6 @@
     this.time = t;
     this.draw(this.time);
     return this;
-  };
-
-  Engine.prototype.savePNG = function (name) {
-    var a = document.createElement('a');
-    a.download = name || ('wanhuajing-' + this.P.seedStr + '.png');
-    a.href = this.canvas.toDataURL('image/png');
-    a.click();
   };
 
   Engine.prototype._bindPointer = function () {
