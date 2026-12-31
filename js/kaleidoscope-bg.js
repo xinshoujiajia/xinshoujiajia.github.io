@@ -123,26 +123,102 @@
 
     for (kk = 0; kk < P.modes.length; kk++) P.modes[kk].w *= ns;
 
-    P.sparks = [];
-    for (var s = 0; s < 26; s++) {
-      P.sparks.push({
-        th0: R(0, TAU), thA: R(0.03, 0.16), th: R(0.35, 1.15), tp: R(0, TAU),
-        r0: R(0.12, 1.25), rA: R(0.02, 0.09), rh: R(0.30, 1.05), rp: R(0, TAU),
-        size: R(0.006, 0.018), h: R(0.9, 3.2), ph: R(0, TAU), bright: R(0.45, 1.0)
-      });
+    function lattice(o) {
+      var rings = [], r = o.r0 / o.q, j, n, wf;
+      for (j = 0; r < 2.35; j++, r *= o.q) {
+        n = r < 0.26 ? 8 : r < 0.62 ? 16 : r < 1.20 ? 24 : 32;
+        if (n > o.maxN) n = o.maxN;
+        wf = R(0.40, 0.90);
+        rings.push({
+          r: r, n: n, d: n >> 3, ph: (j & 1) ? Math.PI / n : 0,
+          dl: R(0.016, 0.052), df: R(0.34, 0.80), dp: R(0, TAU),
+          wf: wf, wk: wf * R(1.58, 1.78), wp: R(0, TAU), wpp: R(0, TAU),
+          sz: o.size0 + o.sizeR * r, br: R(0.72, 1.0)
+        });
+      }
+      o.rings = rings;
+      o.brF2 = o.brF1 * R(1.58, 1.78);
+      return o;
     }
 
-    P.dust = [];
-    for (var d = 0; d < 90; d++) {
-      P.dust.push({
-        th: R(0, TAU), thA: R(0.02, 0.10), thH: R(0.30, 1.05), thP: R(0, TAU),
-        r: Math.pow(rng(), 0.75) * 1.3,
-        s: R(0.0035, 0.008), h: R(0.7, 2.8), ph: R(0, TAU), br: R(0.2, 0.6)
-      });
-    }
+    P.stars = lattice({
+      q: R(1.36, 1.46), r0: R(0.21, 0.255), pair: true,
+      size0: 0.0062, sizeR: 0.0042, maxN: 32,
+      brA: R(0.36, 0.48), brF1: R(0.17, 0.27), brP1: R(0, TAU), brP2: R(0, TAU)
+    });
+
+    P.motes = lattice({
+      q: R(1.20, 1.30), r0: R(0.085, 0.12), pair: false,
+      size0: 0.0022, sizeR: 0.0016, maxN: 32,
+      brA: R(0.28, 0.40), brF1: R(0.13, 0.21), brP1: R(0, TAU), brP2: R(0, TAU)
+    });
+
+    P.pal = {
+      h: R(0.52, 0.80),
+      d1: SGN() * R(0.02, 0.09),
+      d2: SGN() * R(0.03, 0.11),
+      s0: R(0.86, 1.0), s1: R(0.72, 0.92), s2: R(0.55, 0.75),
+      s3: R(0.34, 0.52), s4: R(0.14, 0.28),
+      amp: R(0.040, 0.120),
+      hk: R(1.2, 3.2), hp: R(0, TAU),
+      driftA: R(0.30, 0.55),
+      df1: R(0.16, 0.30), df2: 1, dp1: R(0, TAU), dp2: R(0, TAU)
+    };
+    P.pal.df2 = P.pal.df1 * R(1.58, 1.78);
 
     P.seedStr = P.seed.toString(16).toUpperCase().padStart(8, '0').slice(-6);
     return P;
+  }
+
+  var PAL_N = 16, PAL_LAST = PAL_N - 1;
+
+  function h2(p, q, t) {
+    if (t < 0) t += 1; else if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 0.5) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  }
+
+  function hsl2rgb(h, s, l, out, o) {
+    h = h - Math.floor(h);
+    if (l <= 0) { out[o] = out[o + 1] = out[o + 2] = 0; return; }
+    if (l >= 1) { out[o] = out[o + 1] = out[o + 2] = 255; return; }
+    var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    var p = 2 * l - q;
+    out[o] = (h2(p, q, h + 1 / 3) * 255 + 0.5) | 0;
+    out[o + 1] = (h2(p, q, h) * 255 + 0.5) | 0;
+    out[o + 2] = (h2(p, q, h - 1 / 3) * 255 + 0.5) | 0;
+  }
+
+  function buildPalette(P) {
+    var pal = P.pal, lut = new Uint8Array((PAL_N + 1) * 256 * 3);
+    var stops = [
+      [0.00, 0, pal.s0, 0.038],
+      [0.18, pal.d1 * 0.45, pal.s1, 0.300],
+      [0.42, pal.d1, pal.s2, 0.500],
+      [0.66, pal.d1 + pal.d2 * 0.5, pal.s3, 0.730],
+      [0.86, pal.d1 + pal.d2, pal.s4, 0.895],
+      [1.00, pal.d1 + pal.d2, 0.06, 1.000]
+    ];
+    var hr = new Float32Array(256), sa = new Float32Array(256), li = new Float32Array(256);
+    for (var q = 0; q < 256; q++) {
+      var t = q / 255, j = 0;
+      while (j < stops.length - 2 && t > stops[j + 1][0]) j++;
+      var A = stops[j], B = stops[j + 1], f = (t - A[0]) / (B[0] - A[0]);
+      if (f < 0) f = 0; else if (f > 1) f = 1;
+      hr[q] = A[1] + (B[1] - A[1]) * f;
+      sa[q] = A[2] + (B[2] - A[2]) * f;
+      li[q] = A[3] + (B[3] - A[3]) * f;
+    }
+    for (var k = 0; k < PAL_N; k++) {
+      var sh = (k / PAL_LAST * 2 - 1) * pal.amp;
+      for (q = 0; q < 256; q++) {
+        hsl2rgb(pal.h + hr[q] + sh, sa[q], li[q], lut, (k * 256 + q) * 3);
+      }
+    }
+    lut.copyWithin(PAL_N * 768, PAL_LAST * 768, PAL_N * 768);
+    return lut;
   }
 
   var MS_TABLE = [
@@ -260,7 +336,7 @@
     filmK: 1.90, preGain: 1.25, amb: 0.008,
     geoGain: 1.2,
     dotR: 0.006, dotA: 0.55,
-
+    starGain: 1.0, moteGain: 1.0
   };
 
   function Engine(canvas, opts) {
@@ -272,6 +348,7 @@
       loopSeconds: 24,
       autoQuality: true,
       grain: true,
+      color: true,
       vector: true,
       interactive: true
     }, opts || {});
@@ -282,6 +359,7 @@
     this.P = null;
     this.K = {};
     this.maps = null;
+    this.pal = null;
     this.msCache = {};
 
     this.time = 0;
@@ -308,6 +386,7 @@
   Engine.prototype.setSeed = function (seed) {
     this.opts.seed = (seed >>> 0) || 1;
     this.P = buildParams(this.opts.seed);
+    this.pal = buildPalette(this.P);
     this.update(this.time);
   };
 
@@ -419,6 +498,20 @@
     return 0.64 * Math.sin(f1 * t + p1) + 0.36 * Math.sin(f2 * t + p2);
   }
 
+  function sstep(a, b, x) {
+    var t = (x - a) / (b - a);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return t * t * (3 - 2 * t);
+  }
+
+  function dotPath(ctx, th, r, rad) {
+    var ci = (th * TBK) | 0;
+    var x = COS[ci & TBM] * r, y = SIN[ci & TBM] * r;
+    if (x < -2.4 || x > 2.4 || y < -1.3 || y > 1.3) return;
+    ctx.moveTo(x + rad, y);
+    ctx.arc(x, y, rad, 0, TAU);
+  }
+
   Engine.prototype.update = function (t) {
     var P = this.P, K = this.K;
 
@@ -475,6 +568,7 @@
     K.gain = P.envBase + P.envAmp * gn;
     K.w0 = base;
     K.base = base;
+    K.colorOff = P.pal.driftA * dsin(P.pal.df1, P.pal.dp1, P.pal.df2, P.pal.dp2, base * t);
   };
 
   Engine.prototype.renderField = function () {
@@ -494,6 +588,8 @@
 
     var warpG = K.warp, sweep = K.sweep, invSp = K.invSp, gain = K.gain;
     var grainOn = this.opts.grain;
+    var colorOn = this.opts.color, palLUT = this.pal;
+    var colorOff = K.colorOff, hueK = P.pal.hk, hueP = P.pal.hp;
 
     var pxK = (H * 0.5) / invSp;
     var T = TUNE;
@@ -612,7 +708,20 @@
       if (grainOn) { q += PG[i]; if (q > 255) q = 255; else if (q < 0) q = 0; }
 
       var o = i << 2;
-      d[o] = q; d[o + 1] = q; d[o + 2] = q; d[o + 3] = 255;
+      if (colorOn) {
+        var cs = 0.5 + 0.5 * (colorOff + 0.58 * COS[(((hueK * rr + hueP) * TBK) | 0) & TBM] + 0.32 * bl);
+        if (cs < 0) cs = 0; else if (cs > 1) cs = 1;
+        cs *= PAL_LAST;
+        var c0 = cs | 0, cf = cs - c0;
+        if (c0 >= PAL_LAST) { c0 = PAL_LAST; cf = 0; }
+        var i0 = ((c0 << 8) + q) * 3, i1 = i0 + 768;
+        d[o] = palLUT[i0] + (palLUT[i1] - palLUT[i0]) * cf;
+        d[o + 1] = palLUT[i0 + 1] + (palLUT[i1 + 1] - palLUT[i0 + 1]) * cf;
+        d[o + 2] = palLUT[i0 + 2] + (palLUT[i1 + 2] - palLUT[i0 + 2]) * cf;
+      } else {
+        d[o] = q; d[o + 1] = q; d[o + 2] = q;
+      }
+      d[o + 3] = 255;
     }
 
     this.fctx.putImageData(this.fieldImg, 0, 0);
@@ -741,40 +850,47 @@
     return total;
   };
 
-  Engine.prototype.drawSparks = function (t) {
-    var ctx = this.ctx, P = this.P, K = this.K, w0 = K.w0, T = this.opts.loopSeconds;
-    var i, s;
+  Engine.prototype.drawLattice = function (L, tt, gain, halo) {
+    var ctx = this.ctx, pair = L.pair;
+    var sc = Math.exp(L.brA * dsin(L.brF1, L.brP1, L.brF2, L.brP2, tt));
+    for (var j = 0; j < L.rings.length; j++) {
+      var g = L.rings[j];
+      var r = g.r * sc;
+      if (r < 0.045 || r > 2.1) continue;
+      var env = sstep(0.05, 0.16, r) * (1 - sstep(1.50, 2.00, r));
+      if (env <= 0.002) continue;
+      var wv = 0.30 + 0.70 * Math.pow(0.5 + 0.5 * dsin(g.wf, g.wp, g.wk, g.wpp, tt), 1.35);
+      var alpha0 = gain * g.br * env * (0.48 + 0.62 * Math.exp(-r * r / 0.42)) * wv;
+      if (alpha0 < 0.010) continue;
+      var dl = g.dl * (0.28 + 0.72 * (0.5 + 0.5 * Math.sin(g.df * tt + g.dp)));
+      var rad = g.sz * (0.82 + 0.40 * wv);
+      var dth = TAU / g.n, k, kk, th, a, c8, gi;
 
-    for (i = 0; i < P.sparks.length; i++) {
-      s = P.sparks[i];
-      var th = s.th0 + s.thA * Math.sin(w0 * s.th * t + s.tp);
-      var rr = s.r0 + s.rA * Math.sin(w0 * s.rh * t + s.rp);
-      var x = Math.cos(th) * rr, y = Math.sin(th) * rr;
-      var tw = Math.pow(0.5 + 0.5 * Math.sin(w0 * s.h * t + s.ph), 6);
-      var a = s.bright * (0.10 + 0.90 * tw);
-      if (a < 0.02) continue;
-      var rad = s.size * (0.8 + 0.6 * tw);
-
-      var grd = ctx.createRadialGradient(x, y, 0, x, y, rad * 2.4);
-      grd.addColorStop(0, 'rgba(255,255,255,' + (a * 0.95).toFixed(3) + ')');
-      grd.addColorStop(0.3, 'rgba(255,255,255,' + (a * 0.4).toFixed(3) + ')');
-      grd.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = grd;
-      ctx.beginPath();
-      ctx.arc(x, y, rad * 2.4, 0, TAU);
-      ctx.fill();
-    }
-
-    for (i = 0; i < P.dust.length; i++) {
-      s = P.dust[i];
-      var th2 = s.th + s.thA * Math.sin(w0 * s.thH * t + s.thP);
-      var x2 = Math.cos(th2) * s.r, y2 = Math.sin(th2) * s.r;
-      var a2 = s.br * Math.pow(0.5 + 0.5 * Math.sin(w0 * s.h * t + s.ph), 3);
-      if (a2 < 0.02) continue;
-      ctx.fillStyle = 'rgba(255,255,255,' + (a2 * 0.8).toFixed(3) + ')';
-      ctx.beginPath();
-      ctx.arc(x2, y2, s.s, 0, TAU);
-      ctx.fill();
+      if (halo) {
+        ctx.fillStyle = 'rgba(255,255,255,' + (alpha0 * 0.15).toFixed(3) + ')';
+        ctx.beginPath();
+        for (k = 0; k < g.n; k++) {
+          th = g.ph + dth * k;
+          if (pair) { dotPath(ctx, th - dl, r, rad * 2.5); dotPath(ctx, th + dl, r, rad * 2.5); }
+          else dotPath(ctx, th, r, rad * 2.5);
+        }
+        ctx.fill();
+      }
+      for (kk = 0; kk < 3; kk++) {
+        a = alpha0 * (kk === 0 ? 1 : kk === 1 ? 0.82 : 0.64);
+        if (a < 0.010) continue;
+        ctx.fillStyle = 'rgba(255,255,255,' + a.toFixed(3) + ')';
+        ctx.beginPath();
+        for (k = 0; k < g.n; k++) {
+          th = g.ph + dth * k;
+          c8 = COS[((th * 8 * TBK) | 0) & TBM];
+          gi = c8 > 0.75 ? 0 : c8 > -0.25 ? 1 : 2;
+          if (gi !== kk) continue;
+          if (pair) { dotPath(ctx, th - dl, r, rad); dotPath(ctx, th + dl, r, rad); }
+          else dotPath(ctx, th, r, rad);
+        }
+        ctx.fill();
+      }
     }
   };
 
@@ -796,7 +912,6 @@
       ctx.globalCompositeOperation = 'lighter';
 
       loops = this.drawSeamDots(t);
-      this.drawSparks(t);
 
       ctx.restore();
       ctx.globalCompositeOperation = 'source-over';
@@ -910,6 +1025,7 @@
 
   WanHuaJing.Engine = Engine;
   WanHuaJing.TUNE = TUNE;
+  WanHuaJing.PAL_N = PAL_N;
   WanHuaJing.traceIsolines = traceIsolines;
   WanHuaJing.buildParams = buildParams;
   WanHuaJing.attach = WanHuaJing;
@@ -924,7 +1040,7 @@ window.addEventListener('load', function () {
   document.body.appendChild(canvas);
 
   var app = new WanHuaJing(canvas, {
-    seed: 20250607,
+    seed: 20261231,
     loopSeconds: 24,
     autoQuality: true,
     interactive: false
